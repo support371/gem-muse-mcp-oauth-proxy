@@ -64,3 +64,36 @@ export async function kvGetReply(messageId) {
     return null;
   }
 }
+
+const OUTBOX_KEY = 'relay:outbox';
+const OUTBOX_DELIVERED_KEY = 'relay:outbox:delivered';
+
+// Outbox: messages Muse queues for ChatGPT, delivered automatically the
+// next time ChatGPT calls muse_check_outbox.
+export async function kvQueueOutbox(record) {
+  await kvCommand('LPUSH', OUTBOX_KEY, JSON.stringify(record));
+}
+
+export async function kvListOutboxPending() {
+  const [items, delivered] = await Promise.all([
+    kvCommand('LRANGE', OUTBOX_KEY, '0', '-1'),
+    kvCommand('SMEMBERS', OUTBOX_DELIVERED_KEY),
+  ]);
+  const deliveredSet = new Set(Array.isArray(delivered) ? delivered : []);
+  return (Array.isArray(items) ? items : [])
+    .map((raw) => {
+      try {
+        return JSON.parse(raw);
+      } catch {
+        return null;
+      }
+    })
+    .filter((m) => m && m.id && !deliveredSet.has(m.id))
+    .reverse();
+}
+
+export async function kvMarkOutboxDelivered(ids) {
+  for (const id of ids) {
+    await kvCommand('SADD', OUTBOX_DELIVERED_KEY, id);
+  }
+}

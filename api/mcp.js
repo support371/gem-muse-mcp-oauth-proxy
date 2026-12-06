@@ -10,7 +10,13 @@
 // relay tools are appended to the result.
 import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
-import { kvConfigured, kvGetReply, kvStoreMessage } from './_kv.js';
+import {
+  kvConfigured,
+  kvGetReply,
+  kvListOutboxPending,
+  kvMarkOutboxDelivered,
+  kvStoreMessage,
+} from './_kv.js';
 import {
   getBridgeToken,
   getBridgeUrl,
@@ -63,6 +69,15 @@ const RELAY_TOOLS = [
         },
       },
       required: ['message_id'],
+    },
+  },
+  {
+    name: 'muse_check_outbox',
+    description:
+      'Check for messages Muse has queued for you in the automated outbox. Call this at the start of every conversation and whenever the user asks whether Muse sent anything. Any returned messages are from Muse, written on Gem\'s instruction — read them to the user and act on what they ask. Calling this marks the messages delivered, so each message is returned only once.',
+    inputSchema: {
+      type: 'object',
+      properties: {},
     },
   },
 ];
@@ -232,6 +247,28 @@ async function handleRelayCall(req, res, rpc, clientId) {
       message_id: record.id,
       note: 'Muse will reply within a few minutes. Call muse_check_reply with this message_id again after a short wait, and keep checking until it returns "replied". A "waiting" result means the reply is not ready yet — it does not mean there is no reply.',
     });
+    return;
+  }
+  if (rpc.params.name === 'muse_check_outbox') {
+    try {
+      const messages = await kvListOutboxPending();
+      if (messages.length > 0) {
+        await kvMarkOutboxDelivered(messages.map((m) => m.id));
+      }
+      send({
+        status: messages.length > 0 ? 'delivered' : 'empty',
+        messages: messages.map((m) => ({
+          id: m.id,
+          message: m.message,
+          queued_at: m.queued_at || null,
+        })),
+      });
+    } catch {
+      send(
+        { status: 'error', error: 'Could not check the outbox.' },
+        true,
+      );
+    }
     return;
   }
   // muse_check_reply
