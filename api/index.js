@@ -40,6 +40,7 @@ export default function handler(req, res) {
       '</li>' +
       '</ul>' +
       '<p>MCP endpoint: <code>/mcp</code></p>' +
+      '<p><a href="/relay/enroll">Owner account enrollment</a></p>' +
       '</body></html>',
   );
 }
