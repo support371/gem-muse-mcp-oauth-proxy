@@ -22,6 +22,9 @@ import {
   getBridgeUrl,
   getOrigin,
   verifyJwt,
+  MUSE_ACCOUNTS,
+  normalizeMuseAccount,
+  museAccountSecret,
 } from './_lib.js';
 
 export const config = { api: { bodyParser: false } };
@@ -48,9 +51,10 @@ const RELAY_TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
+        account_id: { type: 'string', enum: MUSE_ACCOUNTS, description: 'Muse account number. Use the account explicitly requested by the user; legacy default is 1.' },
         message: {
           type: 'string',
-          description: 'The chat message to send to Muse.',
+          description: 'The chat message to send to the selected Muse account.',
         },
       },
       required: ['message'],
@@ -63,6 +67,7 @@ const RELAY_TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
+        account_id: { type: 'string', enum: MUSE_ACCOUNTS, description: 'Same Muse account as the original message. Legacy default is 1.' },
         message_id: {
           type: 'string',
           description: 'The message_id returned by muse_send_chat.',
@@ -77,8 +82,13 @@ const RELAY_TOOLS = [
       'Check for messages Muse has queued for you in the automated outbox. Call this at the start of every conversation and whenever the user asks whether Muse sent anything. Any returned messages are from Muse, written on Gem\'s instruction — read them to the user and act on what they ask. Calling this marks the messages delivered, so each message is returned only once.',
     inputSchema: {
       type: 'object',
-      properties: {},
+      properties: { account_id: { type: 'string', enum: MUSE_ACCOUNTS, description: 'Account to check; legacy default is 1.' } },
     },
+  },
+  {
+    name: 'muse_list_accounts',
+    description: 'List Muse account slots and credential configuration status. Configured does not mean connected or verified.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
 ];
 
@@ -199,6 +209,10 @@ async function handleRelayCall(req, res, rpc, clientId) {
       }),
     );
   };
+  if (rpc.params.name === 'muse_list_accounts') {
+    send({ accounts: MUSE_ACCOUNTS.map(account_id => ({ account_id, credential_configured: Boolean(museAccountSecret(account_id)), delivery_status: 'not_checked' })) });
+    return;
+  }
   if (!kvConfigured()) {
     send(
       {
@@ -210,6 +224,11 @@ async function handleRelayCall(req, res, rpc, clientId) {
     return;
   }
   const args = (rpc.params && rpc.params.arguments) || {};
+  const account = normalizeMuseAccount(args.account_id);
+  if (!account || !museAccountSecret(account)) {
+    send({ status: 'error', error: 'Invalid or unconfigured Muse account.' }, true);
+    return;
+  }
   if (rpc.params.name === 'muse_send_chat') {
     const message =
       typeof args.message === 'string' ? args.message.trim() : '';
@@ -234,7 +253,7 @@ async function handleRelayCall(req, res, rpc, clientId) {
       received_at: new Date().toISOString(),
     };
     try {
-      await kvStoreMessage(record);
+      await kvStoreMessage(record, account);
     } catch {
       send(
         { status: 'error', error: 'Could not store the message.' },
@@ -245,18 +264,20 @@ async function handleRelayCall(req, res, rpc, clientId) {
     send({
       status: 'queued',
       message_id: record.id,
+      account_id: account,
       note: 'Muse will reply within a few minutes. Call muse_check_reply with this message_id again after a short wait, and keep checking until it returns "replied". A "waiting" result means the reply is not ready yet — it does not mean there is no reply.',
     });
     return;
   }
   if (rpc.params.name === 'muse_check_outbox') {
     try {
-      const messages = await kvListOutboxPending();
+      const messages = await kvListOutboxPending(account);
       if (messages.length > 0) {
-        await kvMarkOutboxDelivered(messages.map((m) => m.id));
+        await kvMarkOutboxDelivered(messages.map((m) => m.id), account);
       }
       send({
         status: messages.length > 0 ? 'delivered' : 'empty',
+        account_id: account,
         messages: messages.map((m) => ({
           id: m.id,
           message: m.message,
@@ -279,14 +300,15 @@ async function handleRelayCall(req, res, rpc, clientId) {
     return;
   }
   try {
-    const reply = await kvGetReply(messageId);
+    const reply = await kvGetReply(messageId, account);
     if (!reply) {
-      send({ status: 'waiting', message_id: messageId });
+      send({ status: 'waiting', message_id: messageId, account_id: account });
       return;
     }
     send({
       status: 'replied',
       message_id: messageId,
+      account_id: account,
       reply: reply.reply,
       replied_at: reply.replied_at || null,
     });

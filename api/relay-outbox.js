@@ -4,7 +4,7 @@
 // automatically when ChatGPT calls the muse_check_outbox MCP tool.
 import crypto from 'node:crypto';
 import { kvConfigured, kvListOutboxPending, kvQueueOutbox } from './_kv.js';
-import { getRelaySecret, readJsonBody, safeEqual, sendJson } from './_lib.js';
+import { authenticateRelayAccount, readJsonBody, sendJson } from './_lib.js';
 
 export const config = { api: { bodyParser: false } };
 
@@ -14,18 +14,8 @@ export default async function handler(req, res) {
     res.end();
     return;
   }
-  const secret = getRelaySecret();
-  if (!secret) {
-    sendJson(res, 503, {
-      error: 'not_configured',
-      error_description: 'RELAY_SECRET is not set on this deployment.',
-    });
-    return;
-  }
-  if (!safeEqual(req.headers['x-relay-secret'], secret)) {
-    sendJson(res, 401, { error: 'unauthorized' });
-    return;
-  }
+  const account = authenticateRelayAccount(req, res);
+  if (!account) return;
   if (!kvConfigured()) {
     sendJson(res, 503, {
       error: 'not_configured',
@@ -35,7 +25,7 @@ export default async function handler(req, res) {
   }
   if (req.method === 'GET') {
     try {
-      const messages = await kvListOutboxPending();
+      const messages = await kvListOutboxPending(account);
       sendJson(res, 200, { messages });
     } catch {
       sendJson(res, 502, { error: 'store_unavailable' });
@@ -69,7 +59,7 @@ export default async function handler(req, res) {
     queued_at: new Date().toISOString(),
   };
   try {
-    await kvQueueOutbox(record);
+    await kvQueueOutbox(record, account);
     sendJson(res, 200, { ok: true, id: record.id, queued_at: record.queued_at });
   } catch {
     sendJson(res, 502, { error: 'store_unavailable' });

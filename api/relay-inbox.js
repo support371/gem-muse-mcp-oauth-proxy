@@ -2,7 +2,7 @@
 // Protected by RELAY_SECRET (header x-relay-secret). Used by the polling
 // job that delivers messages to Muse. Never exposes any secret.
 import { kvConfigured, kvListPending } from './_kv.js';
-import { getRelaySecret, safeEqual, sendJson } from './_lib.js';
+import { authenticateRelayAccount, sendJson } from './_lib.js';
 
 export const config = { api: { bodyParser: false } };
 
@@ -12,18 +12,8 @@ export default async function handler(req, res) {
     res.end();
     return;
   }
-  const secret = getRelaySecret();
-  if (!secret) {
-    sendJson(res, 503, {
-      error: 'not_configured',
-      error_description: 'RELAY_SECRET is not set on this deployment.',
-    });
-    return;
-  }
-  if (!safeEqual(req.headers['x-relay-secret'], secret)) {
-    sendJson(res, 401, { error: 'unauthorized' });
-    return;
-  }
+  const account = authenticateRelayAccount(req, res);
+  if (!account) return;
   if (!kvConfigured()) {
     sendJson(res, 503, {
       error: 'not_configured',
@@ -32,7 +22,7 @@ export default async function handler(req, res) {
     return;
   }
   try {
-    const messages = await kvListPending();
+    const messages = await kvListPending(account);
     sendJson(res, 200, { messages });
   } catch {
     sendJson(res, 502, { error: 'store_unavailable' });
