@@ -1,8 +1,9 @@
+import { workerAccount } from './_accounts.js';
 // POST /relay/reply — store Muse's reply to a queued chat message.
 // Body: { message_id, reply }. Protected by RELAY_SECRET
 // (header x-relay-secret). Used by the polling job after it answers.
 import { kvConfigured, kvStoreReply } from './_kv.js';
-import { getRelaySecret, readJsonBody, safeEqual, sendJson } from './_lib.js';
+import { readJsonBody, sendJson } from './_lib.js';
 
 export const config = { api: { bodyParser: false } };
 
@@ -12,18 +13,8 @@ export default async function handler(req, res) {
     res.end();
     return;
   }
-  const secret = getRelaySecret();
-  if (!secret) {
-    sendJson(res, 503, {
-      error: 'not_configured',
-      error_description: 'RELAY_SECRET is not set on this deployment.',
-    });
-    return;
-  }
-  if (!safeEqual(req.headers['x-relay-secret'], secret)) {
-    sendJson(res, 401, { error: 'unauthorized' });
-    return;
-  }
+  const account = workerAccount(req.headers);
+  if (!account) { sendJson(res, 401, { error: 'unauthorized' }); return; }
   let body;
   try {
     body = await readJsonBody(req);
@@ -51,7 +42,9 @@ export default async function handler(req, res) {
     return;
   }
   try {
-    await kvStoreReply(body.message_id, body.reply.trim());
+    if (!(await kvStoreReply(body.message_id, body.reply.trim(), account))) {
+      sendJson(res, 404, { error: 'message_not_pending' }); return;
+    }
     sendJson(res, 200, { ok: true });
   } catch {
     sendJson(res, 502, { error: 'store_unavailable' });

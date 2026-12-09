@@ -1,3 +1,4 @@
+import { accounts, accountId, accountSecret } from './_accounts.js';
 // GET /mcp and POST /mcp
 // The proxied MCP endpoint. Requires a valid proxy access token (Bearer
 // JWT issued by /oauth/token). On success, forwards the request to the
@@ -82,6 +83,15 @@ const RELAY_TOOLS = [
   },
 ];
 
+const accountProperty = { type: 'string', enum: accounts, description: 'Exact Muse account number (1–5).' };
+RELAY_TOOLS.push(
+  { name: 'muse_list_accounts', description: 'List configured Muse relay accounts. Configuration is not delivery confirmation.', inputSchema: {type:'object',properties:{},additionalProperties:false} },
+  ...[
+    ['muse_send_account_chat','Send a message only to the explicitly selected Muse account.',{message:{type:'string',maxLength:4000}},['message']],
+    ['muse_check_account_reply','Check a reply only in the explicitly selected Muse account.',{message_id:{type:'string'}},['message_id']],
+    ['muse_check_account_outbox','Read pending outbox for the explicitly selected Muse account.',{},[]],
+  ].map(([name,description,properties,required]) => ({name,description,inputSchema:{type:'object',properties:{account_id:accountProperty,...properties},required:['account_id',...required],additionalProperties:false}}))
+);
 const RELAY_TOOL_NAMES = RELAY_TOOLS.map((t) => t.name);
 
 function unauthorized(res, origin) {
@@ -210,7 +220,20 @@ async function handleRelayCall(req, res, rpc, clientId) {
     return;
   }
   const args = (rpc.params && rpc.params.arguments) || {};
-  if (rpc.params.name === 'muse_send_chat') {
+  const name = rpc.params.name;
+  if (name === 'muse_list_accounts') {
+    send({accounts:accounts.map(id => ({account_id:id,credential_configured:!!accountSecret(id)}))});
+    return;
+  }
+  const explicit = ['muse_send_account_chat','muse_check_account_reply','muse_check_account_outbox'].includes(name);
+  const account = explicit ? accountId(args.account_id) : '1';
+  if (!account || (!explicit && Object.hasOwn(args,'account_id'))) {
+    send({status:'error',error:'Select a valid account using the account-specific tool.'},true); return;
+  }
+  if (explicit && !accountSecret(account)) {
+    send({status:'error',account_id:account,error:'Account credential is not configured.'},true); return;
+  }
+  if (name === 'muse_send_chat' || name === 'muse_send_account_chat') {
     const message =
       typeof args.message === 'string' ? args.message.trim() : '';
     if (!message) {
@@ -234,7 +257,7 @@ async function handleRelayCall(req, res, rpc, clientId) {
       received_at: new Date().toISOString(),
     };
     try {
-      await kvStoreMessage(record);
+      await kvStoreMessage(record, account);
     } catch {
       send(
         { status: 'error', error: 'Could not store the message.' },
@@ -244,16 +267,17 @@ async function handleRelayCall(req, res, rpc, clientId) {
     }
     send({
       status: 'queued',
+      account_id: account,
       message_id: record.id,
       note: 'Muse will reply within a few minutes. Call muse_check_reply with this message_id again after a short wait, and keep checking until it returns "replied". A "waiting" result means the reply is not ready yet — it does not mean there is no reply.',
     });
     return;
   }
-  if (rpc.params.name === 'muse_check_outbox') {
+  if (name === 'muse_check_outbox' || name === 'muse_check_account_outbox') {
     try {
-      const messages = await kvListOutboxPending();
+      const messages = await kvListOutboxPending(account);
       if (messages.length > 0) {
-        await kvMarkOutboxDelivered(messages.map((m) => m.id));
+        await kvMarkOutboxDelivered(messages.map((m) => m.id), account);
       }
       send({
         status: messages.length > 0 ? 'delivered' : 'empty',
@@ -279,13 +303,14 @@ async function handleRelayCall(req, res, rpc, clientId) {
     return;
   }
   try {
-    const reply = await kvGetReply(messageId);
+    const reply = await kvGetReply(messageId, account);
     if (!reply) {
-      send({ status: 'waiting', message_id: messageId });
+      send({ status: 'waiting', account_id: account, message_id: messageId });
       return;
     }
     send({
       status: 'replied',
+      account_id: account,
       message_id: messageId,
       reply: reply.reply,
       replied_at: reply.replied_at || null,
