@@ -210,7 +210,7 @@ async function handleRelayCall(req, res, rpc, clientId) {
     );
   };
   if (rpc.params.name === 'muse_list_accounts') {
-    send({ accounts: MUSE_ACCOUNTS.map(account_id => ({ account_id, credential_configured: Boolean(museAccountSecret(account_id)), delivery_verified: false })) });
+    send({ accounts: MUSE_ACCOUNTS.map(account_id => ({ account_id, credential_configured: Boolean(museAccountSecret(account_id)), delivery_status: 'not_checked' })) });
     return;
   }
   if (!kvConfigured()) {
