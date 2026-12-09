@@ -188,3 +188,33 @@ export function parseQuery(req) {
   const u = new URL(req.url || '/', 'http://localhost');
   return Object.fromEntries(u.searchParams.entries());
 }
+
+// Account 1 retains its existing credential and protocol. New accounts
+// fail closed unless an independent credential has been configured.
+export const MUSE_ACCOUNTS = Object.freeze(['1', '2', '3', '4', '5']);
+
+export function normalizeMuseAccount(value) {
+  if (value === undefined) return '1';
+  if (typeof value !== 'string' || !MUSE_ACCOUNTS.includes(value)) return null;
+  return value;
+}
+
+export function museAccountSecret(account) {
+  if (!MUSE_ACCOUNTS.includes(account)) return '';
+  const secret = account === '1' ? getRelaySecret() : (process.env['RELAY_SECRET_' + account] || '');
+  if (!secret) return '';
+  if (account !== '1' && (secret.length < 32 || MUSE_ACCOUNTS.some((other) =>
+    other !== account && safeEqual(secret, other === '1' ? getRelaySecret() : process.env['RELAY_SECRET_' + other])
+  ))) return '';
+  return secret;
+}
+
+export function authenticateRelayAccount(req, res) {
+  const account = normalizeMuseAccount(req.headers['x-relay-account']);
+  const secret = account && museAccountSecret(account);
+  if (!secret || !safeEqual(req.headers['x-relay-secret'], secret)) {
+    sendJson(res, 401, { error: 'unauthorized' });
+    return null;
+  }
+  return account;
+}
