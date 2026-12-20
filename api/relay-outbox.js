@@ -15,7 +15,7 @@ export default async function handler(req, res) {
     res.end();
     return;
   }
-  const account = workerAccount(req.headers);
+  const account = workerAccount(req.headers, process.env, { method: req.method, path: '/relay/outbox' });
   if (!account) { sendJson(res, 401, { error: 'unauthorized' }); return; }
   if (!kvConfigured()) {
     sendJson(res, 503, {

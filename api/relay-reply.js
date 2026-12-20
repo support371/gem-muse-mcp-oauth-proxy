@@ -13,7 +13,7 @@ export default async function handler(req, res) {
     res.end();
     return;
   }
-  const account = workerAccount(req.headers);
+  const account = workerAccount(req.headers, process.env, { method: req.method, path: '/relay/reply' });
   if (!account) { sendJson(res, 401, { error: 'unauthorized' }); return; }
   let body;
   try {
