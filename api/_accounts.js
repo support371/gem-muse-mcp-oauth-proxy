@@ -36,15 +36,38 @@ export function derivedSecret(account, env = process.env) {
 export function accountSecret(account, env = process.env) {
   return derivedSecret(account,env) || legacySecret(account,env);
 }
-export function workerAccount(headers, env = process.env) {
+export function workerAccount(headers, env = process.env, request = null) {
   const id = accountId(headers['x-muse-account'] === undefined ? '1' : headers['x-muse-account']);
+  if (!id) return null;
   const supplied = headers['x-relay-secret'];
-  if (!id || typeof supplied !== 'string') return null;
-  // Never accept the master credential itself on the worker endpoints.
-  const root = masterSecret(env);
-  if (root && safeEqual(root,supplied)) return null;
-  const candidates = [legacySecret(id,env),derivedSecret(id,env)].filter(Boolean);
-  return candidates.some(secret => safeEqual(secret,supplied)) ? id : null;
+  if (typeof supplied === 'string' && supplied) {
+    // Never accept the master credential itself on the worker endpoints.
+    const root = masterSecret(env);
+    if (root && safeEqual(root,supplied)) return null;
+    const candidates = [legacySecret(id,env),derivedSecret(id,env)].filter(Boolean);
+    return candidates.some(secret => safeEqual(secret,supplied)) ? id : null;
+  }
+  // Public-key worker authentication: the worker keeps its Ed25519 private
+  // key; only its public key (RELAY_PUBLIC_KEY_<id>, base64url SPKI DER) is
+  // configured here. Signature covers account, method, path and timestamp.
+  const publicKey = env['RELAY_PUBLIC_KEY_' + id] || '';
+  const timestamp = headers['x-relay-timestamp'];
+  const signature = headers['x-relay-signature'];
+  if (!publicKey || !request || typeof timestamp !== 'string' || typeof signature !== 'string') return null;
+  if (!/^\d{10}$/.test(timestamp)) return null;
+  const now = Math.floor(Date.now() / 1000);
+  if (Math.abs(now - Number(timestamp)) > 300) return null;
+  const method = String(request.method || '').toUpperCase();
+  const path = String(request.path || '').split('?')[0];
+  if (!method || !path.startsWith('/relay/')) return null;
+  try {
+    const key = crypto.createPublicKey({ key: Buffer.from(publicKey, 'base64url'), format: 'der', type: 'spki' });
+    if (key.asymmetricKeyType !== 'ed25519') return null;
+    const message = Buffer.from(['gem-muse-relay/worker-sign/v1', id, method, path, timestamp].join('\n'));
+    return crypto.verify(null, message, key, Buffer.from(signature, 'base64url')) ? id : null;
+  } catch {
+    return null;
+  }
 }
 export function scopedKey(key, account = '1') {
   if (!accountId(account)) throw new Error('Invalid account');
