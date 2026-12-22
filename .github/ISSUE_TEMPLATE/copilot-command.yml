@@ -1,0 +1,56 @@
+name: Copilot command
+description: Draft a command for Muse via the Copilot → Muse GitHub bridge. Leonard approval required before execution.
+title: "[COPILOT-COMMAND] "
+labels: ["copilot-command"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ## Copilot → Muse command
+        Copilot drafts, Leonard approves, Muse executes via branch + PR.
+        No secrets in this issue. See `COPILOT_BRIDGE.md` for safety gates.
+  - type: input
+    id: target-repo
+    attributes:
+      label: Target repo
+      description: Repository Muse should work in, owner/name format.
+      placeholder: "gem-cybersecurity-monitoring-assist/btcc-copy-manager"
+    validations:
+      required: true
+  - type: textarea
+    id: task
+    attributes:
+      label: Task
+      description: One task only. What should change, and why?
+      placeholder: "Describe the single change requested."
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: How will Leonard verify this is done? Tests, checks, visible result.
+      placeholder: "- [ ] Criterion 1"
+    validations:
+      required: true
+  - type: dropdown
+    id: risk-approval
+    attributes:
+      label: Risk / approval level
+      description: Muse stops for Leonard approval before merge, publish, spend, delete, or permission changes regardless of this choice.
+      options:
+        - "Low — branch + PR only, no merge without Leonard"
+        - "Medium — touches production config or data; Leonard approval before PR"
+        - "High — spend, publish, delete, credentials, or external send; Leonard approval before any action"
+        - "Test / no-op — read and comment only, no code changes"
+    validations:
+      required: true
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Safety confirmation
+      options:
+        - label: "This issue contains no passwords, tokens, API keys, or ID numbers."
+          required: true
+        - label: "I understand execution requires Leonard (support371) authorship or approval."
+          required: true
